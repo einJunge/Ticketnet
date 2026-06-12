@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar-container"></aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h1>Dashboard</h1>
+        <div id="usuario-info"></div>
+      </header>
+
+      <main class="content">
+        <div class="stats-grid" id="stats-grid">
+          <!-- stats inyectadas por JS -->
+        </div>
+
+        <div class="card">
+          <table class="tickets-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Título</th>
+                <th>Categoría</th>
+                <th>Prioridad</th>
+                <th>Estado</th>
+                <th>Solicitante</th>
+                <th>Fecha</th>
+              </tr>
+            </thead>
+            <tbody id="tickets-recientes">
+              <tr><td colspan="7" class="text-muted" style="text-align:center; padding:30px;">Cargando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireSession, obtenerPerfil } from './js/auth.js';
+    import { renderSidebar } from './js/sidebar.js';
+    import { obtenerTickets, obtenerEstadisticas, suscribirCambiosTickets } from './js/tickets.js';
+    import { ESTADOS, PRIORIDADES } from './js/config.js';
+
+    let perfil;
+
+    async function init() {
+      await requireSession();
+      perfil = await renderSidebar('dashboard.html');
+
+      await cargarEstadisticas();
+      await cargarTicketsRecientes();
+
+      suscribirCambiosTickets(() => {
+        cargarEstadisticas();
+        cargarTicketsRecientes();
+      });
+    }
+
+    async function cargarEstadisticas() {
+      const stats = await obtenerEstadisticas();
+      const grid = document.getElementById('stats-grid');
+      if (!stats) { grid.innerHTML = ''; return; }
+
+      const cards = [
+        { label: 'Total tickets', value: stats.total_tickets, accent: '' },
+        { label: 'Abiertos', value: stats.abiertos, accent: 'accent-blue' },
+        { label: 'En proceso', value: stats.en_proceso, accent: 'accent-amber' },
+        { label: 'Resueltos', value: stats.resueltos, accent: 'accent-green' },
+        { label: 'Urgentes activos', value: stats.urgentes_abiertos, accent: 'accent-red' },
+      ];
+
+      grid.innerHTML = cards.map(c => `
+        <div class="stat-card ${c.accent}">
+          <div class="stat-value">${c.value ?? 0}</div>
+          <div class="stat-label">${c.label}</div>
+        </div>
+      `).join('');
+    }
+
+    async function cargarTicketsRecientes() {
+      const tickets = await obtenerTickets();
+      const tbody = document.getElementById('tickets-recientes');
+
+      if (!tickets.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-muted" style="text-align:center; padding:30px;">No hay tickets registrados.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = tickets.slice(0, 10).map(t => `
+        <tr onclick="window.location.href='ticket.html?id=${t.id}'">
+          <td class="ticket-id">#${String(t.id).padStart(4, '0')}</td>
+          <td>${escapeHtml(t.titulo)}</td>
+          <td>${t.categoria?.nombre ?? '—'}</td>
+          <td><span class="pill" style="color:${PRIORIDADES[t.prioridad]?.color}; background:${PRIORIDADES[t.prioridad]?.color}1A;">${PRIORIDADES[t.prioridad]?.label ?? t.prioridad}</span></td>
+          <td><span class="pill" style="color:${ESTADOS[t.estado]?.color}; background:${ESTADOS[t.estado]?.color}1A;">${ESTADOS[t.estado]?.label ?? t.estado}</span></td>
+          <td>${escapeHtml(t.usuario?.nombre ?? '—')}</td>
+          <td>${formatFecha(t.creado_en)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str ?? '';
+      return div.innerHTML;
+    }
+
+    function formatFecha(iso) {
+      const d = new Date(iso);
+      return d.toLocaleDateString('es-GT', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    init();
+  </script>
+</body>
+</html>

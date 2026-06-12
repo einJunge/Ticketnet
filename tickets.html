@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tickets · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar-container"></aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h1 id="page-title">Tickets</h1>
+        <div id="usuario-info"></div>
+      </header>
+
+      <main class="content">
+
+        <div class="filters-bar">
+          <div class="field search">
+            <label for="f-busqueda">Buscar por título</label>
+            <input type="text" id="f-busqueda" placeholder="Ej: impresora, VPN, correo...">
+          </div>
+          <div class="field">
+            <label for="f-estado">Estado</label>
+            <select id="f-estado">
+              <option value="">Todos</option>
+              <option value="abierto">Abierto</option>
+              <option value="en_proceso">En proceso</option>
+              <option value="pendiente">Pendiente</option>
+              <option value="resuelto">Resuelto</option>
+              <option value="cerrado">Cerrado</option>
+              <option value="reabierto">Reabierto</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-prioridad">Prioridad</label>
+            <select id="f-prioridad">
+              <option value="">Todas</option>
+              <option value="baja">Baja</option>
+              <option value="media">Media</option>
+              <option value="alta">Alta</option>
+              <option value="urgente">Urgente</option>
+            </select>
+          </div>
+          <div class="field" id="f-categoria-wrap">
+            <label for="f-categoria">Categoría</label>
+            <select id="f-categoria">
+              <option value="">Todas</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button class="btn btn-secondary" id="btn-limpiar">Limpiar filtros</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <table class="tickets-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Título</th>
+                <th>Categoría</th>
+                <th>Prioridad</th>
+                <th>Estado</th>
+                <th>Solicitante</th>
+                <th id="th-tecnico">Técnico</th>
+                <th>Fecha</th>
+              </tr>
+            </thead>
+            <tbody id="tickets-body">
+              <tr><td colspan="8" class="text-muted" style="text-align:center; padding:30px;">Cargando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireSession } from './js/auth.js';
+    import { renderSidebar } from './js/sidebar.js';
+    import { obtenerTickets, obtenerCategorias, suscribirCambiosTickets } from './js/tickets.js';
+    import { ESTADOS, PRIORIDADES } from './js/config.js';
+
+    let perfil;
+    let filtros = {};
+    let debounceTimer;
+
+    async function init() {
+      await requireSession();
+      perfil = await renderSidebar('tickets.html');
+
+      if (perfil.rol === 'usuario') {
+        document.getElementById('page-title').textContent = 'Mis tickets';
+        document.getElementById('th-tecnico').style.display = 'none';
+      } else if (perfil.rol === 'tecnico') {
+        document.getElementById('page-title').textContent = 'Tickets asignados / sin asignar';
+      } else {
+        document.getElementById('page-title').textContent = 'Todos los tickets';
+      }
+
+      await cargarCategorias();
+      await cargarTickets();
+
+      // Eventos de filtros
+      document.getElementById('f-busqueda').addEventListener('input', () => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          filtros.busqueda = document.getElementById('f-busqueda').value.trim();
+          cargarTickets();
+        }, 300);
+      });
+
+      ['f-estado', 'f-prioridad', 'f-categoria'].forEach(id => {
+        document.getElementById(id).addEventListener('change', (e) => {
+          const key = id === 'f-categoria' ? 'categoria_id' : id.replace('f-', '');
+          filtros[key] = e.target.value || undefined;
+          cargarTickets();
+        });
+      });
+
+      document.getElementById('btn-limpiar').addEventListener('click', () => {
+        filtros = {};
+        document.getElementById('f-busqueda').value = '';
+        document.getElementById('f-estado').value = '';
+        document.getElementById('f-prioridad').value = '';
+        document.getElementById('f-categoria').value = '';
+        cargarTickets();
+      });
+
+      suscribirCambiosTickets(() => cargarTickets());
+    }
+
+    async function cargarCategorias() {
+      const categorias = await obtenerCategorias();
+      const select = document.getElementById('f-categoria');
+      categorias.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = c.nombre;
+        select.appendChild(opt);
+      });
+    }
+
+    async function cargarTickets() {
+      const tickets = await obtenerTickets(filtros);
+      const tbody = document.getElementById('tickets-body');
+      const colspan = perfil.rol === 'usuario' ? 7 : 8;
+
+      if (!tickets.length) {
+        tbody.innerHTML = `
+          <tr><td colspan="${colspan}">
+            <div class="empty-state">
+              <div class="emoji">🗂️</div>
+              <p>No se encontraron tickets con los filtros aplicados.</p>
+            </div>
+          </td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = tickets.map(t => `
+        <tr onclick="window.location.href='ticket.html?id=${t.id}'">
+          <td class="ticket-id">#${String(t.id).padStart(4, '0')}</td>
+          <td>${escapeHtml(t.titulo)}</td>
+          <td>${t.categoria?.nombre ?? '—'}</td>
+          <td><span class="pill" style="color:${PRIORIDADES[t.prioridad]?.color}; background:${PRIORIDADES[t.prioridad]?.color}1A;">${PRIORIDADES[t.prioridad]?.label ?? t.prioridad}</span></td>
+          <td><span class="pill" style="color:${ESTADOS[t.estado]?.color}; background:${ESTADOS[t.estado]?.color}1A;">${ESTADOS[t.estado]?.label ?? t.estado}</span></td>
+          <td>${escapeHtml(t.usuario?.nombre ?? '—')}</td>
+          ${perfil.rol !== 'usuario' ? `<td>${escapeHtml(t.tecnico?.nombre ?? 'Sin asignar')}</td>` : ''}
+          <td>${formatFecha(t.creado_en)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str ?? '';
+      return div.innerHTML;
+    }
+
+    function formatFecha(iso) {
+      const d = new Date(iso);
+      return d.toLocaleDateString('es-GT', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    init();
+  </script>
+</body>
+</html>

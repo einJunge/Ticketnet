@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Iniciar sesión · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="auth-page">
+    <div class="auth-card">
+      <div class="logo-block">
+        <div class="mark">TICKET<span>/IT</span></div>
+        <div class="sub">Departamento de Informática</div>
+      </div>
+
+      <div id="alert-box"></div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="login">Iniciar sesión</button>
+        <button class="tab-btn" data-tab="registro">Crear cuenta</button>
+      </div>
+
+      <!-- LOGIN -->
+      <div class="tab-content active" id="tab-login">
+        <form id="form-login">
+          <div class="field">
+            <label for="login-email">Correo</label>
+            <input type="email" id="login-email" required autocomplete="email" placeholder="usuario@empresa.com">
+          </div>
+          <div class="field">
+            <label for="login-password">Contraseña</label>
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="••••••••">
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="btn-login">Ingresar</button>
+        </form>
+      </div>
+
+      <!-- REGISTRO -->
+      <div class="tab-content" id="tab-registro">
+        <form id="form-registro">
+          <div class="field">
+            <label for="reg-nombre">Nombre completo</label>
+            <input type="text" id="reg-nombre" required placeholder="Ej: María López">
+          </div>
+          <div class="field">
+            <label for="reg-email">Correo</label>
+            <input type="email" id="reg-email" required autocomplete="email" placeholder="usuario@empresa.com">
+          </div>
+          <div class="field">
+            <label for="reg-telefono">Teléfono (WhatsApp)</label>
+            <input type="text" id="reg-telefono" placeholder="Ej: 50212345678">
+            <div class="hint">Formato internacional sin "+". Se usará para notificaciones por WhatsApp.</div>
+          </div>
+          <div class="field">
+            <label for="reg-password">Contraseña</label>
+            <input type="password" id="reg-password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="btn-registro">Crear cuenta</button>
+        </form>
+      </div>
+
+    </div>
+  </div>
+
+  <script type="module">
+    import { supabase } from './js/config.js';
+    import { login, registrar } from './js/auth.js';
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+        document.getElementById('alert-box').innerHTML = '';
+      });
+    });
+
+    function mostrarMensaje(texto, tipo = 'error') {
+      const box = document.getElementById('alert-box');
+      box.innerHTML = `<div class="${tipo === 'error' ? 'error-msg' : 'success-msg'}">${texto}</div>`;
+    }
+
+    // Si ya hay sesión activa, redirigir
+    (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) window.location.href = 'dashboard.html';
+    })();
+
+    // LOGIN
+    document.getElementById('form-login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-login');
+      btn.disabled = true; btn.textContent = 'Ingresando...';
+
+      const email = document.getElementById('login-email').value.trim();
+      const password = document.getElementById('login-password').value;
+
+      const { error } = await login(email, password);
+
+      if (error) {
+        mostrarMensaje('Credenciales inválidas o usuario no confirmado.');
+        btn.disabled = false; btn.textContent = 'Ingresar';
+      } else {
+        window.location.href = 'dashboard.html';
+      }
+    });
+
+    // REGISTRO
+    document.getElementById('form-registro').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-registro');
+      btn.disabled = true; btn.textContent = 'Creando cuenta...';
+
+      const nombre = document.getElementById('reg-nombre').value.trim();
+      const email = document.getElementById('reg-email').value.trim();
+      const telefono = document.getElementById('reg-telefono').value.trim();
+      const password = document.getElementById('reg-password').value;
+
+      const { error } = await registrar(email, password, nombre, telefono);
+
+      if (error) {
+        mostrarMensaje(error.message);
+        btn.disabled = false; btn.textContent = 'Crear cuenta';
+      } else {
+        mostrarMensaje('Cuenta creada correctamente. Ya puedes iniciar sesión.', 'success');
+        document.getElementById('form-registro').reset();
+        btn.disabled = false; btn.textContent = 'Crear cuenta';
+        document.querySelector('.tab-btn[data-tab="login"]').click();
+      }
+    });
+  </script>
+</body>
+</html>

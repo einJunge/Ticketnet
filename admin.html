@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Administración · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar-container"></aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h1>Administración</h1>
+        <div id="usuario-info"></div>
+      </header>
+
+      <main class="content">
+
+        <div class="admin-tabs">
+          <button class="admin-tab-btn active" data-panel="usuarios">👤 Usuarios</button>
+          <button class="admin-tab-btn" data-panel="categorias">🏷️ Categorías</button>
+          <button class="admin-tab-btn" data-panel="notificaciones">📲 Notificaciones</button>
+        </div>
+
+        <!-- PANEL USUARIOS -->
+        <div class="admin-panel active" id="panel-usuarios">
+          <div class="card">
+            <table class="tickets-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Correo</th>
+                  <th>Teléfono</th>
+                  <th>Rol</th>
+                  <th>Estado</th>
+                  <th>Registrado</th>
+                </tr>
+              </thead>
+              <tbody id="usuarios-body">
+                <tr><td colspan="6" class="text-muted" style="text-align:center; padding:30px;">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PANEL CATEGORIAS -->
+        <div class="admin-panel" id="panel-categorias">
+          <div class="toolbar">
+            <h3 class="mb-0">Categorías de tickets</h3>
+            <button class="btn btn-primary" id="btn-nueva-categoria">+ Nueva categoría</button>
+          </div>
+          <div class="card">
+            <table class="tickets-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Descripción</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="categorias-body">
+                <tr><td colspan="4" class="text-muted" style="text-align:center; padding:30px;">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PANEL NOTIFICACIONES -->
+        <div class="admin-panel" id="panel-notificaciones">
+          <p class="text-muted">Registro de notificaciones por WhatsApp generadas por el sistema (últimas 100).</p>
+          <div class="card">
+            <table class="tickets-table">
+              <thead>
+                <tr>
+                  <th>Ticket</th>
+                  <th>Destinatario</th>
+                  <th>Mensaje</th>
+                  <th>Estado</th>
+                  <th>Fecha</th>
+                </tr>
+              </thead>
+              <tbody id="notificaciones-body">
+                <tr><td colspan="5" class="text-muted" style="text-align:center; padding:30px;">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal categoría -->
+  <div class="modal-overlay" id="modal-categoria">
+    <div class="modal">
+      <h3 id="modal-categoria-titulo">Nueva categoría</h3>
+      <form id="form-categoria">
+        <input type="hidden" id="cat-id">
+        <div class="field">
+          <label for="cat-nombre">Nombre</label>
+          <input type="text" id="cat-nombre" required>
+        </div>
+        <div class="field mb-0">
+          <label for="cat-descripcion">Descripción</label>
+          <textarea id="cat-descripcion"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" id="btn-cancelar-categoria">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireRol } from './js/auth.js';
+    import { renderSidebar } from './js/sidebar.js';
+    import {
+      obtenerUsuarios, actualizarUsuario,
+      obtenerTodasCategorias, crearCategoria, actualizarCategoria, eliminarCategoria,
+      obtenerLogNotificaciones
+    } from './js/admin.js';
+    import { ROLES } from './js/config.js';
+
+    let perfil;
+
+    async function init() {
+      perfil = await requireRol(['admin']);
+      if (!perfil) return;
+      await renderSidebar('admin.html');
+
+      await cargarUsuarios();
+      await cargarCategorias();
+      await cargarNotificaciones();
+
+      // Tabs
+      document.querySelectorAll('.admin-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
+          document.querySelectorAll('.admin-panel').forEach(p => p.classList.remove('active'));
+          btn.classList.add('active');
+          document.getElementById('panel-' + btn.dataset.panel).classList.add('active');
+        });
+      });
+
+      // Nueva categoría
+      document.getElementById('btn-nueva-categoria').addEventListener('click', () => {
+        document.getElementById('modal-categoria-titulo').textContent = 'Nueva categoría';
+        document.getElementById('cat-id').value = '';
+        document.getElementById('cat-nombre').value = '';
+        document.getElementById('cat-descripcion').value = '';
+        document.getElementById('modal-categoria').classList.add('open');
+      });
+
+      document.getElementById('btn-cancelar-categoria').addEventListener('click', () => {
+        document.getElementById('modal-categoria').classList.remove('open');
+      });
+
+      document.getElementById('form-categoria').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = document.getElementById('cat-id').value;
+        const nombre = document.getElementById('cat-nombre').value.trim();
+        const descripcion = document.getElementById('cat-descripcion').value.trim();
+
+        if (id) {
+          await actualizarCategoria(parseInt(id), { nombre, descripcion });
+        } else {
+          await crearCategoria({ nombre, descripcion });
+        }
+
+        document.getElementById('modal-categoria').classList.remove('open');
+        await cargarCategorias();
+      });
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str ?? '';
+      return div.innerHTML;
+    }
+
+    function formatFechaHora(iso) {
+      const d = new Date(iso);
+      return d.toLocaleString('es-GT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    // ---------- USUARIOS ----------
+    async function cargarUsuarios() {
+      const usuarios = await obtenerUsuarios();
+      const tbody = document.getElementById('usuarios-body');
+
+      if (!usuarios.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-muted" style="text-align:center; padding:30px;">No hay usuarios registrados.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = usuarios.map(u => `
+        <tr>
+          <td>${escapeHtml(u.nombre)}</td>
+          <td>${escapeHtml(u.email)}</td>
+          <td>${escapeHtml(u.telefono ?? '—')}</td>
+          <td>
+            <select data-id="${u.id}" class="select-rol" ${u.id === perfil.id ? 'disabled title="No puedes cambiar tu propio rol"' : ''}>
+              ${Object.entries(ROLES).map(([k,v]) => `<option value="${k}" ${k===u.rol?'selected':''}>${v}</option>`).join('')}
+            </select>
+          </td>
+          <td>
+            <label class="flex-row" style="cursor:pointer;">
+              <input type="checkbox" class="check-activo" data-id="${u.id}" ${u.activo ? 'checked' : ''} ${u.id === perfil.id ? 'disabled' : ''} style="width:auto;">
+              ${u.activo ? 'Activo' : 'Inactivo'}
+            </label>
+          </td>
+          <td>${formatFechaHora(u.creado_en)}</td>
+        </tr>
+      `).join('');
+
+      document.querySelectorAll('.select-rol').forEach(sel => {
+        sel.addEventListener('change', async () => {
+          await actualizarUsuario(sel.dataset.id, { rol: sel.value });
+          await renderSidebar('admin.html'); // refrescar por si afecta al propio usuario actual
+        });
+      });
+
+      document.querySelectorAll('.check-activo').forEach(chk => {
+        chk.addEventListener('change', async () => {
+          await actualizarUsuario(chk.dataset.id, { activo: chk.checked });
+          await cargarUsuarios();
+        });
+      });
+    }
+
+    // ---------- CATEGORIAS ----------
+    async function cargarCategorias() {
+      const categorias = await obtenerTodasCategorias();
+      const tbody = document.getElementById('categorias-body');
+
+      if (!categorias.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="text-muted" style="text-align:center; padding:30px;">No hay categorías.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = categorias.map(c => `
+        <tr>
+          <td>${escapeHtml(c.nombre)}</td>
+          <td>${escapeHtml(c.descripcion ?? '—')}</td>
+          <td>${c.activo ? 'Activa' : 'Inactiva'}</td>
+          <td class="flex-row">
+            <button class="btn btn-secondary btn-editar-cat" data-id="${c.id}" data-nombre="${escapeHtml(c.nombre)}" data-desc="${escapeHtml(c.descripcion ?? '')}">Editar</button>
+            <button class="btn ${c.activo ? 'btn-danger' : 'btn-success'} btn-toggle-cat" data-id="${c.id}" data-activo="${c.activo}">
+              ${c.activo ? 'Desactivar' : 'Activar'}
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      document.querySelectorAll('.btn-editar-cat').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.getElementById('modal-categoria-titulo').textContent = 'Editar categoría';
+          document.getElementById('cat-id').value = btn.dataset.id;
+          document.getElementById('cat-nombre').value = btn.dataset.nombre;
+          document.getElementById('cat-descripcion').value = btn.dataset.desc;
+          document.getElementById('modal-categoria').classList.add('open');
+        });
+      });
+
+      document.querySelectorAll('.btn-toggle-cat').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const activo = btn.dataset.activo === 'true';
+          await actualizarCategoria(parseInt(btn.dataset.id), { activo: !activo });
+          await cargarCategorias();
+        });
+      });
+    }
+
+    // ---------- NOTIFICACIONES ----------
+    async function cargarNotificaciones() {
+      const logs = await obtenerLogNotificaciones();
+      const tbody = document.getElementById('notificaciones-body');
+
+      if (!logs.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="text-muted" style="text-align:center; padding:30px;">No hay notificaciones registradas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = logs.map(n => `
+        <tr>
+          <td class="ticket-id">#${String(n.ticket_id).padStart(4,'0')}</td>
+          <td>${escapeHtml(n.destinatario ?? '—')}</td>
+          <td style="max-width:340px; white-space:pre-wrap;">${escapeHtml((n.mensaje ?? '').slice(0,140))}${(n.mensaje ?? '').length > 140 ? '…' : ''}</td>
+          <td><span class="pill" style="color:#10b981; background:#10b9811A;">${escapeHtml(n.estado)}</span></td>
+          <td>${formatFechaHora(n.creado_en)}</td>
+        </tr>
+      `).join('');
+    }
+
+    init();
+  </script>
+</body>
+</html>

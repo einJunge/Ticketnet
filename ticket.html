@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ticket · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar-container"></aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h1>Detalle del ticket</h1>
+        <div id="usuario-info"></div>
+      </header>
+
+      <main class="content" id="content-root">
+        <p class="text-muted">Cargando ticket...</p>
+      </main>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireSession, obtenerPerfil } from './js/auth.js';
+    import { renderSidebar } from './js/sidebar.js';
+    import {
+      obtenerTicket, actualizarTicket, obtenerComentarios, crearComentario,
+      obtenerHistorial, obtenerTecnicos, obtenerAdjuntos, obtenerUrlAdjunto,
+      subirAdjunto, suscribirCambiosTickets
+    } from './js/tickets.js';
+    import { notificarCambioEstado, notificarNuevoComentario, generarEnlaceWhatsApp } from './js/notificaciones.js';
+    import { ESTADOS, PRIORIDADES, WHATSAPP_SOPORTE } from './js/config.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const ticketId = parseInt(params.get('id'));
+
+    let perfil, ticket, tecnicos = [];
+
+    async function init() {
+      await requireSession();
+      perfil = await renderSidebar('tickets.html');
+
+      if (!ticketId) {
+        document.getElementById('content-root').innerHTML = `<div class="empty-state"><div class="emoji">⚠️</div><p>Ticket no especificado.</p></div>`;
+        return;
+      }
+
+      if (['tecnico', 'admin'].includes(perfil.rol)) {
+        tecnicos = await obtenerTecnicos();
+      }
+
+      await cargarTodo();
+
+      suscribirCambiosTickets(() => cargarTodo());
+    }
+
+    async function cargarTodo() {
+      ticket = await obtenerTicket(ticketId);
+      if (!ticket) {
+        document.getElementById('content-root').innerHTML = `<div class="empty-state"><div class="emoji">🚫</div><p>No se encontró el ticket o no tienes permiso para verlo.</p></div>`;
+        return;
+      }
+      render();
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str ?? '';
+      return div.innerHTML;
+    }
+
+    function formatFechaHora(iso) {
+      const d = new Date(iso);
+      return d.toLocaleString('es-GT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    function pillEstado(estado) {
+      const e = ESTADOS[estado] || { label: estado, color: '#666' };
+      return `<span class="pill" style="color:${e.color}; background:${e.color}1A;">${e.label}</span>`;
+    }
+    function pillPrioridad(p) {
+      const e = PRIORIDADES[p] || { label: p, color: '#666' };
+      return `<span class="pill" style="color:${e.color}; background:${e.color}1A;">${e.label}</span>`;
+    }
+
+    const esStaff = () => ['tecnico', 'admin'].includes(perfil.rol);
+
+    async function render() {
+      const root = document.getElementById('content-root');
+
+      root.innerHTML = `
+        <div class="ticket-header">
+          <div>
+            <span class="ticket-id" style="font-size:1.1rem;">#${String(ticket.id).padStart(4,'0')}</span>
+            <h2>${escapeHtml(ticket.titulo)}</h2>
+            <div class="ticket-meta">
+              ${pillEstado(ticket.estado)}
+              ${pillPrioridad(ticket.prioridad)}
+              <span class="pill" style="color:#5b6a78; background:#5b6a781A;">${escapeHtml(ticket.categoria?.nombre ?? 'Sin categoría')}</span>
+            </div>
+          </div>
+          <div class="flex-row" style="flex-wrap:wrap;">
+            ${botonesAccion()}
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div>
+            <div class="panel">
+              <h3>Descripción</h3>
+              <div class="description-box">${escapeHtml(ticket.descripcion)}</div>
+            </div>
+
+            <div class="panel" id="adjuntos-panel">
+              <h3>Adjuntos</h3>
+              <ul class="attachment-list" id="lista-adjuntos"><li class="text-muted">Cargando...</li></ul>
+              <div style="margin-top:12px;">
+                <input type="file" id="input-adjunto-nuevo" multiple>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h3>Conversación</h3>
+              <div id="lista-comentarios"><p class="text-muted">Cargando comentarios...</p></div>
+
+              <form id="form-comentario" style="margin-top:16px;">
+                <div class="field">
+                  <textarea id="nuevo-comentario" placeholder="Escribe una respuesta..." required></textarea>
+                </div>
+                ${esStaff() ? `
+                  <label class="flex-row" style="font-size:0.85rem; margin-bottom:10px; cursor:pointer;">
+                    <input type="checkbox" id="comentario-interno" style="width:auto;"> Nota interna (solo visible para técnicos/admin)
+                  </label>
+                ` : ''}
+                <button type="submit" class="btn btn-primary">Enviar respuesta</button>
+              </form>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel">
+              <h3>Información</h3>
+              <p style="font-size:0.88rem;"><strong>Solicitante:</strong><br>${escapeHtml(ticket.usuario?.nombre ?? '—')}<br>
+                <span class="text-muted">${escapeHtml(ticket.usuario?.email ?? '')}</span></p>
+              <p style="font-size:0.88rem;"><strong>Técnico asignado:</strong><br>
+                ${esStaff() ? renderSelectorTecnico() : escapeHtml(ticket.tecnico?.nombre ?? 'Sin asignar')}
+              </p>
+              <p style="font-size:0.88rem;"><strong>Creado:</strong><br>${formatFechaHora(ticket.creado_en)}</p>
+              <p style="font-size:0.88rem; margin-bottom:0;"><strong>Última actualización:</strong><br>${formatFechaHora(ticket.actualizado_en)}</p>
+            </div>
+
+            ${esStaff() ? `
+            <div class="panel">
+              <h3>Gestión</h3>
+              <div class="field">
+                <label for="select-estado">Estado</label>
+                <select id="select-estado">
+                  ${Object.entries(ESTADOS).map(([k,v]) => `<option value="${k}" ${k===ticket.estado?'selected':''}>${v.label}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field mb-0">
+                <label for="select-prioridad">Prioridad</label>
+                <select id="select-prioridad">
+                  ${Object.entries(PRIORIDADES).map(([k,v]) => `<option value="${k}" ${k===ticket.prioridad?'selected':''}>${v.label}</option>`).join('')}
+                </select>
+              </div>
+              <button class="btn btn-primary btn-block" style="margin-top:14px;" id="btn-guardar-gestion">Guardar cambios</button>
+            </div>
+            ` : ''}
+
+            ${(!esStaff() && ticket.estado === 'resuelto') ? `
+            <div class="panel">
+              <h3>¿Quedó resuelto?</h3>
+              <div class="flex-row" style="margin-bottom:12px;">
+                <button class="btn btn-success" id="btn-confirmar-resuelto">Sí, cerrar ticket</button>
+                <button class="btn btn-danger" id="btn-reabrir">No, reabrir</button>
+              </div>
+              <div class="field mb-0">
+                <label>Califica la atención</label>
+                <div class="star-rating" id="star-rating">
+                  ${[1,2,3,4,5].map(n => `<span class="star" data-val="${n}">★</span>`).join('')}
+                </div>
+              </div>
+            </div>
+            ` : ''}
+
+            <div class="panel">
+              <h3>Historial</h3>
+              <ul class="timeline" id="lista-historial"><li>Cargando...</li></ul>
+            </div>
+          </div>
+        </div>
+      `;
+
+      bindEventos();
+      cargarAdjuntos();
+      cargarComentarios();
+      cargarHistorial();
+    }
+
+    function botonesAccion() {
+      let botones = '';
+      // Botón notificar por WhatsApp (siempre visible para staff, hacia el usuario; para usuario, hacia soporte)
+      if (esStaff() && ticket.usuario?.telefono) {
+        botones += `<button class="btn btn-whatsapp" id="btn-wa-usuario">📲 Notificar al usuario</button>`;
+      }
+      if (!esStaff()) {
+        botones += `<button class="btn btn-whatsapp" id="btn-wa-soporte">📲 Escribir a soporte</button>`;
+      }
+      return botones;
+    }
+
+    function renderSelectorTecnico() {
+      const opciones = perfil.rol === 'admin'
+        ? tecnicos
+        : tecnicos.filter(t => t.id === perfil.id);
+
+      return `
+        <select id="select-tecnico" style="margin-top:4px;">
+          <option value="">Sin asignar</option>
+          ${opciones.map(t => `<option value="${t.id}" ${ticket.tecnico_id === t.id ? 'selected' : ''}>${escapeHtml(t.nombre)}${t.id === perfil.id ? ' (yo)' : ''}</option>`).join('')}
+        </select>
+      `;
+    }
+
+    function bindEventos() {
+      // WhatsApp: staff -> usuario
+      const btnWaUsuario = document.getElementById('btn-wa-usuario');
+      if (btnWaUsuario) {
+        btnWaUsuario.addEventListener('click', async () => {
+          const enlace = await notificarCambioEstado(ticket, ticket.usuario.telefono, ticket.estado);
+          if (enlace) window.open(enlace, '_blank');
+          else alert('El usuario no tiene un número de teléfono registrado.');
+        });
+      }
+
+      // WhatsApp: usuario -> soporte
+      const btnWaSoporte = document.getElementById('btn-wa-soporte');
+      if (btnWaSoporte) {
+        btnWaSoporte.addEventListener('click', () => {
+          const mensaje = `Hola, tengo una consulta sobre mi ticket #${String(ticket.id).padStart(4,'0')}: "${ticket.titulo}"`;
+          generarEnlaceWhatsApp(WHATSAPP_SOPORTE, mensaje, true);
+        });
+      }
+
+      // Gestión (staff): guardar estado/prioridad/técnico
+      const btnGuardar = document.getElementById('btn-guardar-gestion');
+      if (btnGuardar) {
+        btnGuardar.addEventListener('click', async () => {
+          btnGuardar.disabled = true; btnGuardar.textContent = 'Guardando...';
+
+          const nuevoEstado = document.getElementById('select-estado').value;
+          const nuevaPrioridad = document.getElementById('select-prioridad').value;
+          const selectTecnico = document.getElementById('select-tecnico');
+          const nuevoTecnico = selectTecnico ? (selectTecnico.value || null) : ticket.tecnico_id;
+
+          const cambios = {};
+          if (nuevoEstado !== ticket.estado) cambios.estado = nuevoEstado;
+          if (nuevaPrioridad !== ticket.prioridad) cambios.prioridad = nuevaPrioridad;
+          if (nuevoTecnico !== ticket.tecnico_id) cambios.tecnico_id = nuevoTecnico;
+
+          if (Object.keys(cambios).length === 0) {
+            btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cambios';
+            return;
+          }
+
+          const { data, error } = await actualizarTicket(ticket.id, cambios);
+
+          if (!error && cambios.estado && ticket.usuario?.telefono) {
+            // Generar enlace de notificación (no se abre automáticamente para no interrumpir)
+            await notificarCambioEstado({ ...ticket, ...cambios }, ticket.usuario.telefono, cambios.estado);
+          }
+
+          btnGuardar.disabled = false; btnGuardar.textContent = 'Guardar cambios';
+          await cargarTodo();
+        });
+      }
+
+      // Usuario confirma resuelto -> cerrar
+      const btnConfirmar = document.getElementById('btn-confirmar-resuelto');
+      if (btnConfirmar) {
+        btnConfirmar.addEventListener('click', async () => {
+          await actualizarTicket(ticket.id, { estado: 'cerrado' });
+          await cargarTodo();
+        });
+      }
+
+      // Usuario reabre
+      const btnReabrir = document.getElementById('btn-reabrir');
+      if (btnReabrir) {
+        btnReabrir.addEventListener('click', async () => {
+          await actualizarTicket(ticket.id, { estado: 'reabierto' });
+          await cargarTodo();
+        });
+      }
+
+      // Star rating
+      const stars = document.querySelectorAll('#star-rating .star');
+      stars.forEach(star => {
+        star.addEventListener('click', async () => {
+          const val = parseInt(star.dataset.val);
+          stars.forEach((s, i) => s.classList.toggle('active', i < val));
+          await actualizarTicket(ticket.id, { satisfaccion: val });
+        });
+      });
+
+      // Formulario de comentario
+      document.getElementById('form-comentario').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const textarea = document.getElementById('nuevo-comentario');
+        const mensaje = textarea.value.trim();
+        if (!mensaje) return;
+
+        const esInterno = document.getElementById('comentario-interno')?.checked ?? false;
+
+        const { error } = await crearComentario({
+          ticket_id: ticket.id,
+          usuario_id: perfil.id,
+          mensaje,
+          es_interno: esInterno,
+        });
+
+        if (!error) {
+          textarea.value = '';
+          if (document.getElementById('comentario-interno')) document.getElementById('comentario-interno').checked = false;
+
+          // Notificar al destinatario correspondiente (sin abrir ventana automáticamente)
+          if (esStaff() && !esInterno && ticket.usuario?.telefono) {
+            await notificarNuevoComentario(ticket, ticket.usuario.telefono, perfil.nombre);
+          }
+
+          await cargarComentarios();
+        }
+      });
+
+      // Subir adjunto nuevo
+      document.getElementById('input-adjunto-nuevo').addEventListener('change', async (e) => {
+        for (const file of e.target.files) {
+          await subirAdjunto(ticket.id, file, perfil.id);
+        }
+        await cargarAdjuntos();
+        e.target.value = '';
+      });
+    }
+
+    async function cargarComentarios() {
+      const comentarios = await obtenerComentarios(ticket.id);
+      const cont = document.getElementById('lista-comentarios');
+
+      if (!comentarios.length) {
+        cont.innerHTML = `<p class="text-muted">Aún no hay respuestas. Sé el primero en comentar.</p>`;
+        return;
+      }
+
+      cont.innerHTML = comentarios.map(c => `
+        <div class="comment ${c.es_interno ? 'interno' : ''}">
+          <div class="comment-avatar">${(c.usuario?.nombre || '?').charAt(0).toUpperCase()}</div>
+          <div class="comment-body">
+            <div class="comment-meta">
+              <strong>${escapeHtml(c.usuario?.nombre ?? 'Usuario')}</strong>
+              <span>${formatFechaHora(c.creado_en)}</span>
+              ${c.es_interno ? '<span class="interno-tag">Interno</span>' : ''}
+            </div>
+            <div>${escapeHtml(c.mensaje)}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function cargarHistorial() {
+      const historial = await obtenerHistorial(ticket.id);
+      const cont = document.getElementById('lista-historial');
+
+      if (!historial.length) {
+        cont.innerHTML = `<li>Sin actividad registrada.</li>`;
+        return;
+      }
+
+      const acciones = {
+        creado: 'Ticket creado',
+        cambio_estado: 'Cambio de estado',
+        cambio_prioridad: 'Cambio de prioridad',
+        asignado: 'Reasignación de técnico',
+      };
+
+      cont.innerHTML = historial.map(h => {
+        let detalle = acciones[h.accion] || h.accion;
+        if (h.accion === 'cambio_estado' && h.valor_anterior) {
+          detalle += `: ${ESTADOS[h.valor_anterior]?.label ?? h.valor_anterior} → ${ESTADOS[h.valor_nuevo]?.label ?? h.valor_nuevo}`;
+        } else if (h.accion === 'cambio_prioridad' && h.valor_anterior) {
+          detalle += `: ${PRIORIDADES[h.valor_anterior]?.label ?? h.valor_anterior} → ${PRIORIDADES[h.valor_nuevo]?.label ?? h.valor_nuevo}`;
+        }
+        return `<li>${detalle}${h.usuario?.nombre ? ` — ${escapeHtml(h.usuario.nombre)}` : ''}<span class="ts">${formatFechaHora(h.creado_en)}</span></li>`;
+      }).join('');
+    }
+
+    async function cargarAdjuntos() {
+      const adjuntos = await obtenerAdjuntos(ticket.id);
+      const cont = document.getElementById('lista-adjuntos');
+
+      if (!adjuntos.length) {
+        cont.innerHTML = `<li class="text-muted">No hay archivos adjuntos.</li>`;
+        return;
+      }
+
+      cont.innerHTML = '';
+      for (const a of adjuntos) {
+        const li = document.createElement('li');
+        li.innerHTML = `📎 <span style="flex:1;">${escapeHtml(a.nombre_archivo)}</span>`;
+        const link = document.createElement('a');
+        link.textContent = 'Abrir';
+        link.target = '_blank';
+        link.href = '#';
+        link.addEventListener('click', async (e) => {
+          e.preventDefault();
+          const url = await obtenerUrlAdjunto(a.ruta_storage);
+          if (url) window.open(url, '_blank');
+        });
+        li.appendChild(link);
+        cont.appendChild(li);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

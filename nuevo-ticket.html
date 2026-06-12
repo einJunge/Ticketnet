@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nuevo Ticket · Sistema de Tickets IT</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar-container"></aside>
+
+    <div class="main">
+      <header class="topbar">
+        <h1>Nuevo ticket</h1>
+        <div id="usuario-info"></div>
+      </header>
+
+      <main class="content">
+        <div class="card" style="max-width: 640px; padding: 24px;">
+
+          <div id="alert-box"></div>
+
+          <form id="form-ticket">
+            <div class="field">
+              <label for="titulo">Título</label>
+              <input type="text" id="titulo" required placeholder="Resumen breve del problema">
+            </div>
+
+            <div class="field">
+              <label for="categoria">Categoría</label>
+              <select id="categoria" required>
+                <option value="">Selecciona una categoría</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="prioridad">Prioridad</label>
+              <select id="prioridad" required>
+                <option value="baja">Baja</option>
+                <option value="media" selected>Media</option>
+                <option value="alta">Alta</option>
+                <option value="urgente">Urgente</option>
+              </select>
+              <div class="hint">Selecciona "Urgente" solo si el problema impide trabajar por completo.</div>
+            </div>
+
+            <div class="field">
+              <label for="descripcion">Descripción</label>
+              <textarea id="descripcion" required placeholder="Describe el problema con el mayor detalle posible: qué ocurre, cuándo empezó, mensajes de error, equipo afectado, etc."></textarea>
+            </div>
+
+            <div class="field">
+              <label for="adjuntos">Adjuntos (capturas de pantalla, logs)</label>
+              <input type="file" id="adjuntos" multiple>
+              <div class="hint">Puedes seleccionar varios archivos. Se subirán después de crear el ticket.</div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block" id="btn-crear">Crear ticket</button>
+          </form>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modal-exito">
+    <div class="modal">
+      <h3>✅ Ticket creado</h3>
+      <p>Tu ticket <strong id="ticket-creado-id"></strong> fue registrado correctamente. El equipo de soporte ha sido notificado.</p>
+      <p class="text-muted">Si lo deseas, puedes enviar también una notificación directa por WhatsApp al equipo de soporte.</p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="btn-ir-ticket">Ver mi ticket</button>
+        <button class="btn btn-whatsapp" id="btn-whatsapp-soporte">📲 Notificar por WhatsApp</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { requireSession, obtenerPerfil } from './js/auth.js';
+    import { renderSidebar } from './js/sidebar.js';
+    import { crearTicket, obtenerCategorias, subirAdjunto } from './js/tickets.js';
+    import { notificarNuevoTicket, generarEnlaceWhatsApp } from './js/notificaciones.js';
+
+    let perfil;
+    let ticketCreadoId = null;
+    let enlaceWhatsApp = null;
+
+    async function init() {
+      await requireSession();
+      perfil = await renderSidebar('nuevo-ticket.html');
+      await cargarCategorias();
+    }
+
+    async function cargarCategorias() {
+      const categorias = await obtenerCategorias();
+      const select = document.getElementById('categoria');
+      categorias.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = c.nombre;
+        select.appendChild(opt);
+      });
+    }
+
+    function mostrarMensaje(texto, tipo = 'error') {
+      const box = document.getElementById('alert-box');
+      box.innerHTML = `<div class="${tipo === 'error' ? 'error-msg' : 'success-msg'}">${texto}</div>`;
+    }
+
+    document.getElementById('form-ticket').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-crear');
+      btn.disabled = true; btn.textContent = 'Creando...';
+
+      const titulo = document.getElementById('titulo').value.trim();
+      const descripcion = document.getElementById('descripcion').value.trim();
+      const categoria_id = parseInt(document.getElementById('categoria').value);
+      const prioridad = document.getElementById('prioridad').value;
+      const archivos = document.getElementById('adjuntos').files;
+
+      const { data: ticket, error } = await crearTicket({
+        titulo, descripcion, categoria_id, prioridad, usuario_id: perfil.id,
+      });
+
+      if (error) {
+        mostrarMensaje('Ocurrió un error al crear el ticket. Intenta de nuevo.');
+        btn.disabled = false; btn.textContent = 'Crear ticket';
+        return;
+      }
+
+      // Subir adjuntos si existen
+      for (const file of archivos) {
+        await subirAdjunto(ticket.id, file, perfil.id);
+      }
+
+      // Generar enlace de notificación WhatsApp (no se abre automáticamente)
+      enlaceWhatsApp = await notificarNuevoTicket(ticket, perfil.nombre);
+      ticketCreadoId = ticket.id;
+
+      document.getElementById('ticket-creado-id').textContent = `#${String(ticket.id).padStart(4, '0')}`;
+      document.getElementById('modal-exito').classList.add('open');
+
+      btn.disabled = false; btn.textContent = 'Crear ticket';
+      document.getElementById('form-ticket').reset();
+    });
+
+    document.getElementById('btn-ir-ticket').addEventListener('click', () => {
+      window.location.href = `ticket.html?id=${ticketCreadoId}`;
+    });
+
+    document.getElementById('btn-whatsapp-soporte').addEventListener('click', () => {
+      if (enlaceWhatsApp) window.open(enlaceWhatsApp, '_blank');
+    });
+
+    init();
+  </script>
+</body>
+</html>
